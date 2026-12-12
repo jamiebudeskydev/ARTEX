@@ -1,0 +1,131 @@
+# Coolify-adapted ARTEX 0.7.1 stack: prebuilt GHCR images, sandbox runner,
+# Tailscale-only UI, and absolute host paths so data/keys survive Coolify
+# redeploys and the runner gets real workspace host paths.
+# Data dir is ARTEX_DATA_DIR (default /mnt/user/appdata/artex).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-artex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in Coolify env}
+      POSTGRES_DB: ${POSTGRES_DB:-artex}
+    volumes:
+      - ${ARTEX_DATA_DIR:-/mnt/user/appdata/artex}/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-artex} -d ${POSTGRES_DB:-artex}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+    restart: unless-stopped
+
+  artex:
+    image: ghcr.io/baarai/artex:${ARTEX_IMAGE_TAG:-0.7.1}
+    security_opt:
+      - "no-new-privileges:true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      artex-runner:
+        condition: service_healthy
+    networks:
+      - default
+      - runner-net
+      - capture-net
+    environment:
+      ARTEX_PG_HOST: postgres
+      ARTEX_PG_PORT: "5432"
+      ARTEX_PG_USER: ${POSTGRES_USER:-artex}
+      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?set in Coolify env}
+      ARTEX_PG_DBNAME: ${POSTGRES_DB:-artex}
+      ARTEX_PG_SSLMODE: disable
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ARTEX_LLM_PROVIDER: ${ARTEX_LLM_PROVIDER:-}
+      ARTEX_LLM_MODEL: ${ARTEX_LLM_MODEL:-}
+      ARTEX_LLM_BASE_URL: ${ARTEX_LLM_BASE_URL:-}
+      ARTEX_LLM_PROXY: ${ARTEX_LLM_PROXY:-}
+      ARTEX_LLM_PRIVATE_ENDPOINTS: ${ARTEX_LLM_PRIVATE_ENDPOINTS:-}
+      ARTEX_NOTIFY_PRIVATE_ENDPOINTS: ${ARTEX_NOTIFY_PRIVATE_ENDPOINTS:-}
+      ARTEX_JWT_KEY_DIR: /app/keys
+      ARTEX_SECRET_KEY: ${ARTEX_SECRET_KEY:-}
+      ARTEX_TRUSTED_PROXIES: ${ARTEX_TRUSTED_PROXIES:-}
+      ARTEX_UNTRUSTED_BOUNDARY: ${ARTEX_UNTRUSTED_BOUNDARY:-}
+      ARTEX_UPDATE_CHECK: ${ARTEX_UPDATE_CHECK:-}
+      ARTEX_NOISE_PROFILE: ${ARTEX_NOISE_PROFILE:-}
+      ARTEX_TARGET_USER_AGENT: ${ARTEX_TARGET_USER_AGENT:-}
+      ARTEX_SHARED_BROWSER: ${ARTEX_SHARED_BROWSER:-}
+      ARTEX_SHARED_BROWSER_LOCK_TIMEOUT: ${ARTEX_SHARED_BROWSER_LOCK_TIMEOUT:-}
+      ARTEX_TASK_BUDGET_TOKENS: ${ARTEX_TASK_BUDGET_TOKENS:-}
+      ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
+      ARTEX_INTENT_BUDGET_TOKENS: ${ARTEX_INTENT_BUDGET_TOKENS:-}
+      ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-}
+      ARTEX_SANDBOX: ${ARTEX_SANDBOX:-required}
+      ARTEX_RUNNER_URL: ${ARTEX_RUNNER_URL:-http://artex-runner:8789}
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?set in Coolify env}
+    ports:
+      - "100.79.23.29:8790:8787"
+      - "127.0.0.1:8788:8788"
+    volumes:
+      - ${ARTEX_DATA_DIR:-/mnt/user/appdata/artex}/data:/app/data
+      - ${ARTEX_DATA_DIR:-/mnt/user/appdata/artex}/keys:/app/keys
+    logging: *default-logging
+    restart: unless-stopped
+
+  artex-runner:
+    image: ghcr.io/baarai/artex-runner:${ARTEX_IMAGE_TAG:-0.7.1}
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    networks:
+      - runner-net
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${ARTEX_DATA_DIR:-/mnt/user/appdata/artex}/data/tasks:/app/data/tasks
+      - ${ARTEX_DATA_DIR:-/mnt/user/appdata/artex}/data/egress-audit:/app/data/egress-audit
+    environment:
+      DOCKER_SOCK: /var/run/docker.sock
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?set in Coolify env}
+      ARTEX_WORKER_IMAGE: ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}
+      ARTEX_EGRESS_PROXY_IMAGE: ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}
+      ARTEX_WORKSPACE_ROOT: /app/data/tasks
+      ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_DATA_DIR:-/mnt/user/appdata/artex}/data/tasks
+      ARTEX_AUDIT_ROOT: /app/data/egress-audit
+      ARTEX_HOST_AUDIT_ROOT: ${ARTEX_DATA_DIR:-/mnt/user/appdata/artex}/data/egress-audit
+      ARTEX_CAPTURE_UPSTREAM: ${ARTEX_CAPTURE_UPSTREAM:-artex:8788}
+      ARTEX_CAPTURE_NET: ${ARTEX_CAPTURE_NET:-capture-net}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $$ARTEX_RUNNER_TOKEN\" http://127.0.0.1:8789/v1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+    restart: unless-stopped
+
+  artex-worker:
+    image: ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}
+    profiles: ["build-only"]
+
+  artex-egress-proxy:
+    image: ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}
+    profiles: ["build-only"]
+
+networks:
+  runner-net:
+    internal: true
+  egress-net:
+    name: artex-egress-net
+    driver: bridge
+  capture-net:
+    name: artex-capture-net
+    driver: bridge
+    internal: true
