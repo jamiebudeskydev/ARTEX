@@ -70,7 +70,7 @@ services:
       ARTEX_RUNNER_URL: ${ARTEX_RUNNER_URL:-http://artex-runner:8789}
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?set in Coolify env}
     ports:
-      - "100.79.23.29:8790:8787"
+      - "100.79.23.29:8791:8787"
       - "127.0.0.1:8788:8788"
     volumes:
       - ${ARTEX_DATA_DIR:-/mnt/user/appdata/artex}/data:/app/data
